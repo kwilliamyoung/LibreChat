@@ -47,6 +47,7 @@ const { hasCapability, getHeldCapabilities } = require('~/server/middleware/role
 const { getLdapConfig } = require('~/server/services/Config/ldap');
 const { getRumConfig } = require('~/server/services/Config/rum');
 const { getAppConfig } = require('~/server/services/Config/app');
+const { readFamilyProfiles } = require('~/server/services/familyProfiles');
 
 const router = express.Router();
 const emailLoginEnabled =
@@ -124,6 +125,12 @@ function buildPreLoginPayload() {
     passwordResetEnabled,
     twoFactorAuthenticationRequired: isEnabled(process.env.ENFORCE_TWO_FACTOR_AUTHENTICATION),
   };
+
+  const familyProfiles = readFamilyProfiles();
+  payload.familyProfileLogin = familyProfiles.enabled;
+  if (familyProfiles.enabled) {
+    payload.familyProfiles = familyProfiles.profiles;
+  }
 
   const minPasswordLength = parseInt(process.env.MIN_PASSWORD_LENGTH, 10);
   if (minPasswordLength && !isNaN(minPasswordLength)) {

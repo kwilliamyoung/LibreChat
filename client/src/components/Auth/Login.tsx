@@ -12,6 +12,7 @@ import { hasPublishedPolicies } from '~/utils/policies';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { useAuthImage } from './image';
 import { useLocalize } from '~/hooks';
+import FamilyLogin from './FamilyLogin';
 import LoginForm from './LoginForm';
 import Footer from './Footer';
 
@@ -182,6 +183,17 @@ function Login() {
           />
         </div>
       </div>
+    );
+  }
+
+  const familyProfiles = startupConfig?.familyProfiles;
+  if (startupConfig?.familyProfileLogin === true && familyProfiles && familyProfiles.length > 0) {
+    return (
+      <FamilyLogin
+        profiles={familyProfiles}
+        onSubmit={login}
+        message={error != null ? localize(getLoginError(error)) : undefined}
+      />
     );
   }
 

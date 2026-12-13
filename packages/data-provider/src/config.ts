@@ -5098,6 +5098,13 @@ export type TStartupConfig = {
   };
   serverDomain: string;
   emailLoginEnabled: boolean;
+  /** Streaming-style family picker. Profiles are public on the login page when this is true. */
+  familyProfileLogin?: boolean;
+  familyProfiles?: Array<{
+    name: string;
+    email: string;
+    passwordRequired: boolean;
+  }>;
   registrationEnabled: boolean;
   socialLoginEnabled: boolean;
   passwordResetEnabled: boolean;
