@@ -44,6 +44,7 @@ const { getAppConfig } = require('~/server/services/Config');
 const getLogStores = require('~/cache/getLogStores');
 const { getOpenIdConfig } = require('~/strategies');
 const middleware = require('~/server/middleware');
+const { acceptFamilyProfile, localAuthUnlessUser } = require('~/server/middleware/familyProfile');
 
 const requireAdminAccess = requireCapability(SystemCapabilities.ACCESS_ADMIN);
 
@@ -174,7 +175,8 @@ router.post(
   middleware.loginLimiter,
   middleware.checkBan,
   middleware.validateEmailLogin,
-  loginAuth,
+  acceptFamilyProfile,
+  localAuthUnlessUser(loginAuth),
   tenantContextMiddleware,
   requireAdminAccess,
   setBalanceConfig,

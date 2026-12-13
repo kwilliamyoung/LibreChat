@@ -49,6 +49,7 @@ const { loginController } = require('~/server/controllers/auth/LoginController')
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 const middleware = require('~/server/middleware');
+const { acceptFamilyProfile, localAuthUnlessUser } = require('~/server/middleware/familyProfile');
 
 const setBalanceConfig = createSetBalanceConfig({
   getAppConfig,
@@ -88,7 +89,8 @@ router.post(
   middleware.loginLimiter,
   middleware.checkBan,
   middleware.validateEmailLogin,
-  ldapAuth ? middleware.requireLdapAuth : middleware.requireLocalAuth,
+  acceptFamilyProfile,
+  localAuthUnlessUser(ldapAuth ? middleware.requireLdapAuth : middleware.requireLocalAuth),
   setBalanceConfig,
   loginController,
 );
