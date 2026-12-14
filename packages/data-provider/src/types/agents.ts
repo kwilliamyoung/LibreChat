@@ -1157,6 +1157,11 @@ export type Agent = {
   _id?: string;
   id: string;
   name: string | null;
+  /** Present on an administrator's list when the agent has a default availability rule. */
+  availability?: {
+    mode: 'always' | 'windows' | 'never';
+    openNow: boolean;
+  };
   author?: string | null;
   /** The original custom endpoint name, lowercased */
   endpoint?: string | null;
@@ -1355,6 +1360,10 @@ export type AgentListResponse = {
   last_id: string;
   has_more: boolean;
   after?: string;
+  /** Soonest instant at which this caller's open and closed agents would change. */
+  nextChangeAt?: string | null;
+  /** Soonest opening among agents that are closed for this caller. */
+  nextOpen?: { id: string; name?: string; at: string } | null;
 };
 
 export type AgentFile = {

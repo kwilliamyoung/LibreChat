@@ -64,6 +64,7 @@ export function ModelSelectorContent({
     // LibreChat
     agentsMap,
     modelSpecs,
+    availabilityNotice,
     mappedEndpoints,
     endpointsConfig,
     // State
@@ -198,6 +199,20 @@ export function ModelSelectorContent({
         comboboxLabel={localize('com_endpoint_search_models')}
         trigger={trigger}
       >
+        {availabilityNotice != null && agentsMap != null && Object.keys(agentsMap).length === 0 && (
+          <p className="text-text-secondary px-3 py-2 text-sm">
+            {availabilityNotice.nextOpen
+              ? localize('com_ui_agent_availability_empty_until', {
+                  0: availabilityNotice.nextOpen.name ?? '',
+                  1: new Date(availabilityNotice.nextOpen.at).toLocaleString(undefined, {
+                    weekday: 'long',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  }),
+                })
+              : localize('com_ui_agent_availability_empty')}
+          </p>
+        )}
         {searchResults ? (
           renderSearchResults(searchResults, localize, searchValue)
         ) : (

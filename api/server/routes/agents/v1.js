@@ -7,6 +7,10 @@ const {
   canAccessAgentResource,
 } = require('~/server/middleware');
 const v1 = require('~/server/controllers/agents/v1');
+const {
+  getAgentAvailability,
+  putAgentAvailability,
+} = require('~/server/controllers/agents/availability');
 const { getRoleByName } = require('~/models');
 const actions = require('./actions');
 const tools = require('./tools');
@@ -129,6 +133,9 @@ router.patch(
  * @param {string} req.params.id - Agent identifier.
  * @returns {Agent} 201 - Success response - application/json
  */
+router.get('/:id/availability', checkAgentAccess, getAgentAvailability);
+router.put('/:id/availability', checkAgentAccess, putAgentAvailability);
+
 router.post(
   '/:id/duplicate',
   checkAgentCreate,

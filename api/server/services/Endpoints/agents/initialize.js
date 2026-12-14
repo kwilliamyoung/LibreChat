@@ -145,6 +145,7 @@ const {
 } = require('./backgroundCompletion');
 const { logViolation, getLogStores } = require('~/cache');
 const db = require('~/models');
+const { decideAgentAvailability } = require('~/server/services/Agents/availability');
 const { getFileStorage } = require('~/server/services/Files/operations');
 const { getAppConfig } = require('~/server/services/Config');
 const resolveWatchTools = require('~/server/services/Events/watch');
@@ -400,6 +401,22 @@ const initializeClientWithProvider = async ({
         throw new AgentNotFoundError();
       }
       await admitResolvedAgent(primaryAgent, admitAgent);
+      const availability = await decideAgentAvailability({
+        req,
+        agentId: primaryAgent.id,
+        inFlight: isResume === true,
+      });
+      if (!availability.allowed) {
+        const unavailable = new Error(
+          availability.nextOpenAt
+            ? 'This agent is not available right now.'
+            : 'This agent is not available.',
+        );
+        unavailable.statusCode = 403;
+        unavailable.code = availability.code;
+        unavailable.nextOpenAt = availability.nextOpenAt;
+        throw unavailable;
+      }
 
       const validationResult = await validateAgentModel({
         req,
@@ -1378,6 +1395,11 @@ const initializeClientWithProvider = async ({
       loading = resolveLazyMetadata(async () => {
         const agent = await loadViewableSubagent(agentId);
         if (!agent) {
+          skippedAgentIds.add(agentId);
+          return null;
+        }
+        const availability = await decideAgentAvailability({ req, agentId });
+        if (!availability.allowed) {
           skippedAgentIds.add(agentId);
           return null;
         }
