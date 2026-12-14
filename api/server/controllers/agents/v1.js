@@ -95,6 +95,7 @@ const { instructionsPromptAccess } = require('~/server/services/Agents/instructi
 const { getMCPServersRegistry } = require('~/config');
 const { getLogStores } = require('~/cache');
 const db = require('~/models');
+const { presentAgentList } = require('~/server/services/Agents/availability');
 
 const MAX_SEARCH_LEN = 100;
 const escapeRegex = (str = '') => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -920,6 +921,13 @@ const duplicateAgentHandler = async (req, res) => {
     let newAgent;
     try {
       newAgent = await db.createAgent(newAgentData);
+      if (typeof db.copyAgentAvailability === 'function') {
+        await db.copyAgentAvailability({
+          fromAgentId: id,
+          toAgentId: newAgent.id,
+          updatedBy: String(userId),
+        });
+      }
     } catch (error) {
       await db.deleteActions({ agentId: newAgentId, user: userId }).catch((cleanupError) => {
         logger.error(
@@ -994,6 +1002,9 @@ const deleteAgentHandler = async (req, res) => {
       return res.status(404).json({ error: 'Agent not found' });
     }
     await db.deleteAgent({ id });
+    if (typeof db.deleteAgentAvailability === 'function') {
+      await db.deleteAgentAvailability({ agentId: id });
+    }
     return res.json({ message: 'Agent deleted' });
   } catch (error) {
     logger.error('[/Agents/:id] Error deleting Agent', error);
@@ -1156,6 +1167,10 @@ const getListAgentsHandler = async (req, res) => {
       return agent;
     });
 
+    const listed = await presentAgentList(req, data.data);
+    data.data = listed.agents;
+    data.nextChangeAt = listed.nextChangeAt;
+    data.nextOpen = listed.nextOpen;
     return res.json({ ...data, data: sanitizeAzureAgents(data.data) });
   } catch (error) {
     const mappedError = mapMarketplaceListError(error);

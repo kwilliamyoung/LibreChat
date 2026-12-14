@@ -145,6 +145,7 @@ export type {
   StoredResponseRecord,
   StoredResponseStatus,
 } from './methods/response';
+export { createAgentAvailabilityMethods } from './methods/availability';
 export {
   createMethods,
   createToolFavoriteMethods,

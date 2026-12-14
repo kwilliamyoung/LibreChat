@@ -4,6 +4,7 @@ const {
   createFixedScheduleHold,
   createToolFavoriteMethods,
   createPostgresFavoriteBackend,
+  createAgentAvailabilityMethods,
 } = require('@librechat/data-schemas');
 const {
   matchModelName,
@@ -50,6 +51,7 @@ const seedDatabase = async () => {
 
 module.exports = {
   ...methods,
+  ...createAgentAvailabilityMethods(mongoose),
   fixedScheduleWrites,
   initializeFavorites: (config) => favorites.initialize(getPersistenceConfig(config)),
   closeFavorites: favorites.close,

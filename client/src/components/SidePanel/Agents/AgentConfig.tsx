@@ -22,6 +22,7 @@ import Instructions from './Instructions';
 import FileContext from './FileContext';
 import AgentAvatar from './AgentAvatar';
 import ModelSelect from './ModelSelect';
+import Availability from './Availability';
 import Starters from './Starters';
 import { Panel } from '~/common';
 
@@ -412,7 +413,10 @@ export default function AgentConfig({
 
         <div data-page-side="">
           <Section title={localize('com_agents_section_capabilities')} action={capabilitiesAction}>
-            <Rows>{tools}</Rows>
+            <Rows>
+              <Availability agentId={typeof agent_id === 'string' ? agent_id : undefined} />
+              {tools}
+            </Rows>
           </Section>
 
           <Section title={localize('com_agents_editor_access')}>
@@ -477,6 +481,7 @@ export default function AgentConfig({
       {identity}
       {modelFields}
       {instructions}
+      <Availability agentId={typeof agent_id === 'string' ? agent_id : undefined} />
       {tools}
       {starters}
       {details}

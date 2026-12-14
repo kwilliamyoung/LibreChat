@@ -33,6 +33,7 @@ import type {
   SlackWorkspaceRouteStatus,
   SetSlackWorkspaceRoute,
 } from './types/channels';
+import type { ReplaceAgentAvailability } from './availability';
 import type {
   SubscriptionCreateInput,
   SubscriptionUpdateInput,
@@ -1232,6 +1233,14 @@ export const deleteAgent = ({ agent_id }: m.DeleteAgentBody): Promise<void> => {
 
 export const getModelSpecHandoffs = (): Promise<ag.ModelSpecHandoffTarget[]> =>
   request.get(endpoints.agents({ path: 'handoff-targets' }));
+
+export const getAgentAvailability = (agent_id: string) =>
+  request.get(endpoints.agents({ path: `${agent_id}/availability` }));
+
+export const updateAgentAvailability = (
+  agent_id: string,
+  body: ReplaceAgentAvailability,
+) => request.put(endpoints.agents({ path: `${agent_id}/availability` }), body);
 
 export const listAgents = (params: ag.AgentListParams): Promise<ag.AgentListResponse> => {
   return request.get(

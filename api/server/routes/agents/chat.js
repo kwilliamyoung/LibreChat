@@ -77,6 +77,7 @@ router.use(rejectSessionBudgetModeration(process.env));
 router.use(moderateText);
 router.use(checkAgentAccess);
 router.use(checkAgentResourceAccess);
+router.use(require('~/server/middleware/requireAgentAvailability'));
 router.use(validateConvoAccess);
 router.use(guardSubagentThreadTurn);
 router.use(buildEndpointOption);

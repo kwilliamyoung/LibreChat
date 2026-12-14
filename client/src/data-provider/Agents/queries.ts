@@ -83,6 +83,16 @@ const flattenAgentList = (response: AgentListCache): t.AgentListResponse => {
   }
   const first = response.pages[0];
   const last = response.pages[response.pages.length - 1];
+  let nextChangeAt: string | null | undefined;
+  let nextOpen: t.AgentListResponse['nextOpen'];
+  for (const page of response.pages) {
+    if (page.nextChangeAt && (nextChangeAt == null || page.nextChangeAt < nextChangeAt)) {
+      nextChangeAt = page.nextChangeAt;
+    }
+    if (page.nextOpen && (nextOpen == null || page.nextOpen.at < nextOpen.at)) {
+      nextOpen = page.nextOpen;
+    }
+  }
   return {
     object: first?.object ?? 'list',
     data: response.pages.flatMap((page) => page.data),
@@ -90,6 +100,8 @@ const flattenAgentList = (response: AgentListCache): t.AgentListResponse => {
     last_id: last?.last_id ?? '',
     has_more: !!last?.after,
     after: last?.after,
+    ...(nextChangeAt != null ? { nextChangeAt } : {}),
+    ...(nextOpen != null ? { nextOpen } : {}),
   };
 };
 

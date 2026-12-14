@@ -1,6 +1,11 @@
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
 import debounce from 'lodash/debounce';
-import { EModelEndpoint, PermissionBits, isAgentsEndpoint } from 'librechat-data-provider';
+import {
+  EModelEndpoint,
+  PermissionBits,
+  isAgentsEndpoint,
+  omitClosedModelSpecs,
+} from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import {
@@ -26,6 +31,7 @@ type ModelSelectorContextType = {
   searchResults: (t.TModelSpec | Endpoint)[] | null;
   // LibreChat
   modelSpecs: t.TModelSpec[];
+  availabilityNotice: { empty: boolean; nextOpen: { name?: string; at: string } | null };
   mappedEndpoints: Endpoint[];
   agentsMap: t.TAgentsMap | undefined;
   endpointsConfig: t.TEndpointsConfig;
@@ -66,8 +72,39 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   const localize = useLocalize();
   const { announcePolite } = useLiveAnnouncer();
   const configuredSpecs = useModelSpecs(startupConfig);
+  const availabilityList = useListAgentsQuery(
+    { requiredPermission: PermissionBits.VIEW },
+    {
+      enabled: agentsReady,
+      select: (response) => ({
+        empty: response.data.length === 0,
+        nextOpen: response.nextOpen ?? null,
+        nextChangeAt: response.nextChangeAt ?? null,
+      }),
+    },
+  );
+  const availabilityNotice = availabilityList.data ?? { empty: false, nextOpen: null };
+  useEffect(() => {
+    const at = availabilityList.data?.nextChangeAt;
+    if (!at) {
+      return;
+    }
+    const delay = new Date(at).getTime() - Date.now();
+    if (!Number.isFinite(delay) || delay < 0 || delay > 86_400_000) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void availabilityList.refetch();
+    }, delay + 500);
+    return () => window.clearTimeout(timer);
+  }, [availabilityList.data?.nextChangeAt, availabilityList.refetch]);
   /** A host that stores only an endpoint and a model has no use for a spec. */
-  const modelSpecs = only ? NO_SPECS : configuredSpecs;
+  const visibleSpecs = only ? NO_SPECS : configuredSpecs;
+  const modelSpecs = useMemo(
+    () =>
+      agentsMap == null ? visibleSpecs : omitClosedModelSpecs(visibleSpecs, new Set(Object.keys(agentsMap))),
+    [agentsMap, visibleSpecs],
+  );
 
   const permissionLevel = useAgentDefaultPermissionLevel();
   /**
@@ -268,6 +305,7 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       endpointSearchValues,
       agentsMap,
       modelSpecs,
+      availabilityNotice,
       mappedEndpoints,
       endpointsConfig,
       handleSelectSpec,
@@ -286,6 +324,7 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       endpointSearchValues,
       agentsMap,
       modelSpecs,
+      availabilityNotice,
       mappedEndpoints,
       endpointsConfig,
       handleSelectSpec,
