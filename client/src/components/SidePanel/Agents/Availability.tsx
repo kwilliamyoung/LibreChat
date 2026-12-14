@@ -5,6 +5,7 @@ import { PrincipalType, QueryKeys, SystemRoles, dataService } from 'librechat-da
 import type { AvailabilityMode, AvailabilityWindow } from 'librechat-data-provider';
 import type { TPrincipal } from 'librechat-data-provider';
 import UnifiedPeopleSearch from '~/components/Sharing/PeoplePicker/UnifiedPeopleSearch';
+import { useGetStartupConfig } from '~/data-provider';
 import { useAuthContext, useLocalize } from '~/hooks';
 
 type DraftRule = {
@@ -58,9 +59,11 @@ function toPayload(rules: DraftRule[]) {
 export default function Availability({ agentId }: { agentId?: string }) {
   const localize = useLocalize();
   const { user } = useAuthContext();
+  const { data: startupConfig } = useGetStartupConfig();
   const queryClient = useQueryClient();
   const saved = typeof agentId === 'string' && agentId.startsWith('agent_');
-  const enabled = user?.role === SystemRoles.ADMIN && saved;
+  const enabled =
+    startupConfig?.agentAvailability === true && user?.role === SystemRoles.ADMIN && saved;
   const query = useQuery(
     [QueryKeys.agents, 'availability', agentId],
     () => dataService.getAgentAvailability(agentId ?? '') as Promise<AvailabilityResponse>,

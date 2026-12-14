@@ -1,3 +1,4 @@
+const { isEnabled } = require('@librechat/api');
 const {
   SystemRoles,
   applyAvailability,
@@ -6,12 +7,22 @@ const {
 } = require('librechat-data-provider');
 const db = require('~/models');
 
+/** Weekly hours are off unless `AGENT_AVAILABILITY` is exactly true. */
+function agentAvailabilityEnabled(env = process.env) {
+  return isEnabled(env.AGENT_AVAILABILITY);
+}
+
 function canReadAvailability(dbMethods) {
   return typeof dbMethods?.listAgentAvailability === 'function';
 }
 
 async function decideAgentAvailability({ req, agentId, inFlight = false }) {
-  if (!canReadAvailability(db) || !req?.user || req.user.role === SystemRoles.ADMIN) {
+  if (
+    !agentAvailabilityEnabled() ||
+    !canReadAvailability(db) ||
+    !req?.user ||
+    req.user.role === SystemRoles.ADMIN
+  ) {
     return { allowed: true };
   }
   const rules = await db.listAgentAvailability({ agentIds: [agentId] });
@@ -26,7 +37,12 @@ async function decideAgentAvailability({ req, agentId, inFlight = false }) {
 }
 
 async function presentAgentList(req, agents) {
-  if (!canReadAvailability(db) || !Array.isArray(agents) || agents.length === 0) {
+  if (
+    !agentAvailabilityEnabled() ||
+    !canReadAvailability(db) ||
+    !Array.isArray(agents) ||
+    agents.length === 0
+  ) {
     return { agents: agents ?? [], nextChangeAt: null, nextOpen: null };
   }
   const rules = await db.listAgentAvailability({
@@ -87,6 +103,7 @@ function refusal(decision) {
 }
 
 module.exports = {
+  agentAvailabilityEnabled,
   decideAgentAvailability,
   presentAgentList,
   readAgentAvailability,

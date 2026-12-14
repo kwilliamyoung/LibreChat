@@ -95,7 +95,10 @@ const { instructionsPromptAccess } = require('~/server/services/Agents/instructi
 const { getMCPServersRegistry } = require('~/config');
 const { getLogStores } = require('~/cache');
 const db = require('~/models');
-const { presentAgentList } = require('~/server/services/Agents/availability');
+const {
+  agentAvailabilityEnabled,
+  presentAgentList,
+} = require('~/server/services/Agents/availability');
 
 const MAX_SEARCH_LEN = 100;
 const escapeRegex = (str = '') => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -921,7 +924,7 @@ const duplicateAgentHandler = async (req, res) => {
     let newAgent;
     try {
       newAgent = await db.createAgent(newAgentData);
-      if (typeof db.copyAgentAvailability === 'function') {
+      if (agentAvailabilityEnabled() && typeof db.copyAgentAvailability === 'function') {
         await db.copyAgentAvailability({
           fromAgentId: id,
           toAgentId: newAgent.id,

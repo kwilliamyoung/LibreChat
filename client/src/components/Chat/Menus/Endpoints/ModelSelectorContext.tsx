@@ -31,7 +31,7 @@ type ModelSelectorContextType = {
   searchResults: (t.TModelSpec | Endpoint)[] | null;
   // LibreChat
   modelSpecs: t.TModelSpec[];
-  availabilityNotice: { empty: boolean; nextOpen: { name?: string; at: string } | null };
+  availabilityNotice: { empty: boolean; nextOpen: { name?: string; at: string } | null } | null;
   mappedEndpoints: Endpoint[];
   agentsMap: t.TAgentsMap | undefined;
   endpointsConfig: t.TEndpointsConfig;
@@ -72,10 +72,11 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   const localize = useLocalize();
   const { announcePolite } = useLiveAnnouncer();
   const configuredSpecs = useModelSpecs(startupConfig);
+  const availabilityOn = startupConfig?.agentAvailability === true;
   const availabilityList = useListAgentsQuery(
     { requiredPermission: PermissionBits.VIEW },
     {
-      enabled: agentsReady,
+      enabled: agentsReady && availabilityOn,
       select: (response) => ({
         empty: response.data.length === 0,
         nextOpen: response.nextOpen ?? null,
@@ -83,8 +84,13 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       }),
     },
   );
-  const availabilityNotice = availabilityList.data ?? { empty: false, nextOpen: null };
+  const availabilityNotice = availabilityOn
+    ? (availabilityList.data ?? { empty: false, nextOpen: null })
+    : null;
   useEffect(() => {
+    if (!availabilityOn) {
+      return;
+    }
     const at = availabilityList.data?.nextChangeAt;
     if (!at) {
       return;
@@ -97,13 +103,15 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       void availabilityList.refetch();
     }, delay + 500);
     return () => window.clearTimeout(timer);
-  }, [availabilityList.data?.nextChangeAt, availabilityList.refetch]);
+  }, [availabilityOn, availabilityList.data?.nextChangeAt, availabilityList.refetch]);
   /** A host that stores only an endpoint and a model has no use for a spec. */
   const visibleSpecs = only ? NO_SPECS : configuredSpecs;
   const modelSpecs = useMemo(
     () =>
-      agentsMap == null ? visibleSpecs : omitClosedModelSpecs(visibleSpecs, new Set(Object.keys(agentsMap))),
-    [agentsMap, visibleSpecs],
+      !availabilityOn || agentsMap == null
+        ? visibleSpecs
+        : omitClosedModelSpecs(visibleSpecs, new Set(Object.keys(agentsMap))),
+    [agentsMap, availabilityOn, visibleSpecs],
   );
 
   const permissionLevel = useAgentDefaultPermissionLevel();

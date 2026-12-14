@@ -5151,6 +5151,8 @@ export type TStartupConfig = {
   };
   serverDomain: string;
   emailLoginEnabled: boolean;
+  /** Weekly agent hours from `AGENT_AVAILABILITY`. Post-login only. Off unless that value is true. */
+  agentAvailability?: boolean;
   /** Streaming-style family picker. Profiles are public on the login page when this is true. */
   familyProfileLogin?: boolean;
   familyProfiles?: Array<{

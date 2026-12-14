@@ -188,6 +188,8 @@ function buildPostLoginPayload(appConfig) {
     allowNameChange: nameChangeEnabled(appConfig?.nameChange),
     allowEmailChange: resolveEmailChangeSettings(appConfig?.emailChange).enabled,
     maxPasskeysPerUser: resolveMaxPasskeysPerUser(appConfig?.passkeys),
+    /** Read inline so tests and a restarted process see the current env value. */
+    agentAvailability: isEnabled(process.env.AGENT_AVAILABILITY),
   };
 
   return payload;

@@ -1,6 +1,7 @@
 const { SystemRoles } = require('librechat-data-provider');
 const { logger } = require('@librechat/data-schemas');
 const {
+  agentAvailabilityEnabled,
   readAgentAvailability,
   replaceAgentAvailabilitySchema,
 } = require('~/server/services/Agents/availability');
@@ -19,6 +20,9 @@ function requireAdmin(req, res) {
 }
 
 const getAgentAvailability = async (req, res) => {
+  if (!agentAvailabilityEnabled()) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   if (!requireAdmin(req, res)) {
     return;
   }
@@ -35,6 +39,9 @@ const getAgentAvailability = async (req, res) => {
 };
 
 const putAgentAvailability = async (req, res) => {
+  if (!agentAvailabilityEnabled()) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   if (!requireAdmin(req, res)) {
     return;
   }
