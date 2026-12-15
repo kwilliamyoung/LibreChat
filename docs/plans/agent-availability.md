@@ -1,6 +1,6 @@
 # Agent availability windows
 
-Status: proposal for approval. This change is the plan only. Feature work starts after this document is approved.
+Status: proposal. Groups and a personal rule that replaces them shipped after this document. Current behavior, including that overlap, is in [Agent availability](../agent-availability.md).
 
 ## Summary
 

@@ -1,27 +1,28 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Input } from '@librechat/client';
+import { Button, Input, useToastContext } from '@librechat/client';
 import { PrincipalType, QueryKeys, SystemRoles, dataService } from 'librechat-data-provider';
-import type { AvailabilityMode, AvailabilityWindow } from 'librechat-data-provider';
-import type { TPrincipal } from 'librechat-data-provider';
+import type { AvailabilityMode, AvailabilityWindow, TPrincipal } from 'librechat-data-provider';
 import UnifiedPeopleSearch from '~/components/Sharing/PeoplePicker/UnifiedPeopleSearch';
 import { useGetStartupConfig } from '~/data-provider';
 import { useAuthContext, useLocalize } from '~/hooks';
 
 type DraftRule = {
-  subjectType: 'everyone' | 'user';
+  subjectType: 'everyone' | 'group' | 'user';
   subjectId?: string;
   mode: AvailabilityMode;
   timezone?: string;
   windows?: AvailabilityWindow[];
   name?: string;
   email?: string;
+  openNow?: boolean;
 };
 
 type AvailabilityResponse = {
   rules: DraftRule[];
   openNow: boolean;
   nextChangeAt: string | null;
+  serverTimeZone?: string;
 };
 
 const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -34,6 +35,41 @@ const emptyWindow = (): AvailabilityWindow => ({
 
 function browserTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
+function withoutStatus(rule: DraftRule): DraftRule {
+  const { openNow: _openNow, ...rest } = rule;
+  return rest;
+}
+
+const availabilityErrorKeys: Record<string, string> = {
+  availability_end: 'com_ui_agent_availability_error_end',
+  availability_weekday: 'com_ui_agent_availability_error_weekday',
+  availability_days: 'com_ui_agent_availability_error_days',
+  availability_clock: 'com_ui_agent_availability_error_clock',
+  availability_range: 'com_ui_agent_availability_error_range',
+  availability_timezone: 'com_ui_agent_availability_error_timezone',
+  availability_windows: 'com_ui_agent_availability_error_windows',
+  availability_limit: 'com_ui_agent_availability_error_limit',
+  availability_duplicate_user: 'com_ui_agent_availability_error_duplicate_user',
+  availability_duplicate_group: 'com_ui_agent_availability_error_duplicate_group',
+  availability_duplicate_default: 'com_ui_agent_availability_error_duplicate_default',
+  availability_subject: 'com_ui_agent_availability_error_subject',
+  availability_default_subject: 'com_ui_agent_availability_error_default_subject',
+  availability_unknown_user: 'com_ui_agent_availability_error_user',
+  availability_unknown_group: 'com_ui_agent_availability_error_group',
+};
+
+function availabilityErrorKey(error: unknown): string {
+  const response =
+    typeof error === 'object' && error != null && 'response' in error
+      ? (error as { response?: { data?: { code?: unknown } } }).response
+      : undefined;
+  const code = response?.data?.code;
+  if (typeof code === 'string' && availabilityErrorKeys[code]) {
+    return availabilityErrorKeys[code];
+  }
+  return 'com_ui_agent_availability_error';
 }
 
 function toPayload(rules: DraftRule[]) {
@@ -58,6 +94,7 @@ function toPayload(rules: DraftRule[]) {
 
 export default function Availability({ agentId }: { agentId?: string }) {
   const localize = useLocalize();
+  const { showToast } = useToastContext();
   const { user } = useAuthContext();
   const { data: startupConfig } = useGetStartupConfig();
   const queryClient = useQueryClient();
@@ -71,6 +108,7 @@ export default function Availability({ agentId }: { agentId?: string }) {
   );
   const [rules, setRules] = useState<DraftRule[]>([]);
   const [openNow, setOpenNow] = useState(true);
+  const [serverTimeZone, setServerTimeZone] = useState('');
 
   useEffect(() => {
     if (!query.data) {
@@ -78,6 +116,7 @@ export default function Availability({ agentId }: { agentId?: string }) {
     }
     setRules(query.data.rules);
     setOpenNow(query.data.openNow);
+    setServerTimeZone(query.data.serverTimeZone ?? '');
   }, [query.data]);
 
   const save = useMutation(
@@ -87,7 +126,19 @@ export default function Availability({ agentId }: { agentId?: string }) {
         const next = response as AvailabilityResponse;
         setRules(next.rules);
         setOpenNow(next.openNow);
+        const zone = next.serverTimeZone || serverTimeZone;
+        if (zone) {
+          setServerTimeZone(zone);
+        }
         void queryClient.invalidateQueries([QueryKeys.agents]);
+        showToast({
+          message: zone
+            ? localize('com_ui_agent_availability_saved', { 0: zone })
+            : localize('com_ui_agent_availability_saved'),
+        });
+      },
+      onError: (error) => {
+        showToast({ message: localize(availabilityErrorKey(error)), status: 'error' });
       },
     },
   );
@@ -100,16 +151,18 @@ export default function Availability({ agentId }: { agentId?: string }) {
     subjectType: 'everyone' as const,
     mode: 'always' as const,
   };
-  const exceptions = rules.filter((rule) => rule.subjectType === 'user');
+  const specific = rules.filter((rule) => rule.subjectType !== 'everyone');
 
   const writeEveryone = (next: DraftRule) => {
-    setRules([next, ...exceptions]);
+    setRules([withoutStatus(next), ...specific]);
   };
 
-  const writeException = (subjectId: string, next: DraftRule) => {
+  const writeSpecific = (subjectType: DraftRule['subjectType'], subjectId: string, next: DraftRule) => {
     setRules([
       everyone,
-      ...exceptions.map((rule) => (rule.subjectId === subjectId ? next : rule)),
+      ...specific.map((rule) =>
+        rule.subjectType === subjectType && rule.subjectId === subjectId ? withoutStatus(next) : rule,
+      ),
     ]);
   };
 
@@ -123,40 +176,59 @@ export default function Availability({ agentId }: { agentId?: string }) {
             : localize('com_ui_agent_availability_closed')}
         </span>
       </div>
+      {serverTimeZone ? (
+        <p className="text-text-secondary text-xs">
+          {localize('com_ui_agent_availability_server_zone', { 0: serverTimeZone })}
+        </p>
+      ) : null}
       <RuleEditor
         label={localize('com_ui_agent_availability_default')}
         rule={everyone}
         onChange={writeEveryone}
       />
-      {exceptions.map((rule) => (
-        <div key={rule.subjectId} className="flex flex-col gap-2">
-          <RuleEditor
-            label={rule.name || rule.email || rule.subjectId || ''}
-            rule={rule}
-            onChange={(next) => writeException(rule.subjectId ?? '', next)}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              setRules(rules.filter((candidate) => candidate.subjectId !== rule.subjectId))
-            }
-          >
-            {localize('com_ui_delete')}
-          </Button>
-        </div>
-      ))}
+      <p className="text-text-secondary text-xs">{localize('com_ui_agent_availability_several')}</p>
+      {specific.map((rule) => {
+        const name = rule.name || rule.email || rule.subjectId || '';
+        const label =
+          rule.subjectType === 'group'
+            ? `${localize('com_ui_agent_availability_group')}: ${name}`
+            : name;
+        return (
+          <div key={`${rule.subjectType}:${rule.subjectId}`} className="flex flex-col gap-2">
+            <RuleEditor
+              label={label}
+              rule={rule}
+              onChange={(next) => writeSpecific(rule.subjectType, rule.subjectId ?? '', next)}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                setRules(
+                  rules.filter(
+                    (candidate) =>
+                      candidate.subjectType !== rule.subjectType ||
+                      candidate.subjectId !== rule.subjectId,
+                  ),
+                )
+              }
+            >
+              {localize('com_ui_delete')}
+            </Button>
+          </div>
+        );
+      })}
       <UnifiedPeopleSearch
-        typeFilter={[PrincipalType.USER]}
-        excludeIds={exceptions.map((rule) => rule.subjectId)}
+        typeFilter={[PrincipalType.USER, PrincipalType.GROUP]}
+        excludeIds={specific.map((rule) => rule.subjectId)}
         placeholder={localize('com_ui_agent_availability_exception')}
         onAddPeople={(people: TPrincipal[]) => {
           const additions = people.flatMap((person) =>
-            person.id
+            person.id && (person.type === PrincipalType.USER || person.type === PrincipalType.GROUP)
               ? [
                   {
-                    subjectType: 'user' as const,
+                    subjectType: person.type === PrincipalType.GROUP ? ('group' as const) : ('user' as const),
                     subjectId: person.id,
                     mode: 'never' as const,
                     name: person.name,
@@ -166,7 +238,7 @@ export default function Availability({ agentId }: { agentId?: string }) {
               : [],
           );
           if (additions.length) {
-            setRules([everyone, ...exceptions, ...additions]);
+            setRules([everyone, ...specific, ...additions]);
           }
         }}
       />
@@ -190,7 +262,12 @@ function RuleEditor({
   const windows = rule.windows ?? [];
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-text-secondary text-xs">{label}</span>
+      <span className="text-text-secondary text-xs">
+        {label}
+        {rule.openNow === true ? ` · ${localize('com_ui_agent_availability_open')}` : ''}
+        {rule.openNow === false ? ` · ${localize('com_ui_agent_availability_closed')}` : ''}
+        {rule.timezone ? ` · ${rule.timezone}` : ''}
+      </span>
       <select
         className="border-border-medium bg-surface-primary rounded-md border px-2 py-1 text-sm"
         value={rule.mode}

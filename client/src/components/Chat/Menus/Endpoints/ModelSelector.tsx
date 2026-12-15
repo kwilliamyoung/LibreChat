@@ -30,6 +30,16 @@ function activateSelectorCatalogs(open: boolean) {
   activateCatalog('agents');
 }
 
+function formatOpening(at: string, timeZone?: string): string {
+  const when = new Date(at).toLocaleString(undefined, {
+    weekday: 'long',
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(timeZone ? { timeZone, timeZoneName: 'short' } : {}),
+  });
+  return timeZone ? `${when} (${timeZone})` : when;
+}
+
 /** How the selector presents itself as a field of a form, where the chat header's own
  *  identity (its shortcut, its test id, its hug-the-content width) does not apply. */
 export interface ModelSelectorField {
@@ -204,11 +214,7 @@ export function ModelSelectorContent({
             {availabilityNotice.nextOpen
               ? localize('com_ui_agent_availability_empty_until', {
                   0: availabilityNotice.nextOpen.name ?? '',
-                  1: new Date(availabilityNotice.nextOpen.at).toLocaleString(undefined, {
-                    weekday: 'long',
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  }),
+                  1: formatOpening(availabilityNotice.nextOpen.at, availabilityNotice.nextOpen.timeZone),
                 })
               : localize('com_ui_agent_availability_empty')}
           </p>

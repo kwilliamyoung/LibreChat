@@ -1363,7 +1363,7 @@ export type AgentListResponse = {
   /** Soonest instant at which this caller's open and closed agents would change. */
   nextChangeAt?: string | null;
   /** Soonest opening among agents that are closed for this caller. */
-  nextOpen?: { id: string; name?: string; at: string } | null;
+  nextOpen?: { id: string; name?: string; timeZone?: string; at: string } | null;
 };
 
 export type AgentFile = {

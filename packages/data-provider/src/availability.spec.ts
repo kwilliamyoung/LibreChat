@@ -1,6 +1,8 @@
 import {
   applyAvailability,
   availabilityDecision,
+  availabilityFailureCode,
+  describeAvailability,
   omitClosedModelSpecs,
   replaceAgentAvailabilitySchema,
 } from './availability';
@@ -21,7 +23,7 @@ function decision(
   rules: typeof funWeekdays[] = [funWeekdays],
   role: SystemRoles = SystemRoles.USER,
   agentId = 'agent_fun',
-  extras: { inFlight?: boolean } = {},
+  extras: { inFlight?: boolean; groupIds?: string[] } = {},
 ) {
   return availabilityDecision({
     agentId,
@@ -29,7 +31,8 @@ function decision(
     userId: child,
     role,
     at: new Date(at),
-    ...extras,
+    groupIds: extras.groupIds,
+    inFlight: extras.inFlight,
   });
 }
 
@@ -169,6 +172,7 @@ describe('applyAvailability', () => {
     expect(result.nextOpen).toEqual({
       id: 'agent_fun',
       name: 'Fun Agent',
+      timeZone: 'America/New_York',
       at: '2026-01-09T20:00:00.000Z',
     });
   });
@@ -246,6 +250,7 @@ describe('applyAvailability', () => {
     expect(result.nextOpen).toEqual({
       id: 'agent_fun',
       name: 'Fun Agent',
+      timeZone: 'America/New_York',
       at: '2026-01-09T20:00:00.000Z',
     });
   });
@@ -398,5 +403,329 @@ describe('replaceAgentAvailabilitySchema', () => {
         ],
       }).success,
     ).toBe(false);
+    expect(
+      replaceAgentAvailabilitySchema.safeParse({
+        rules: [{ subjectType: 'group', mode: 'never' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      replaceAgentAvailabilitySchema.safeParse({
+        rules: [
+          { subjectType: 'group', subjectId: 'kids', mode: 'always' },
+          { subjectType: 'group', subjectId: 'kids', mode: 'never' },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('names the same failure the API returns for impossible or inconsistent hours', () => {
+    const rule = {
+      subjectType: 'everyone',
+      mode: 'windows',
+      timezone: 'America/New_York',
+      windows: [windowRow],
+    };
+    const rejected = (windows: typeof windowRow[]) =>
+      replaceAgentAvailabilitySchema.safeParse({ rules: [{ ...rule, windows }] });
+    const overnight = rejected([{ days: [1], start: '21:00', end: '07:00' }]);
+    const emptyDays = rejected([{ days: [], start: '15:00', end: '16:00' }]);
+    const repeatedDay = rejected([{ days: [1, 1], start: '15:00', end: '16:00' }]);
+    const badClock = rejected([{ days: [1], start: '15:60', end: '16:00' }]);
+    const unknownZone = replaceAgentAvailabilitySchema.safeParse({
+      rules: [{ ...rule, timezone: 'Not/AZone' }],
+    });
+    expect(overnight.success).toBe(false);
+    expect(emptyDays.success).toBe(false);
+    expect(repeatedDay.success).toBe(false);
+    expect(badClock.success).toBe(false);
+    expect(unknownZone.success).toBe(false);
+    if (
+      overnight.success ||
+      emptyDays.success ||
+      repeatedDay.success ||
+      badClock.success ||
+      unknownZone.success
+    ) {
+      return;
+    }
+    expect(availabilityFailureCode(overnight.error)).toBe('availability_end');
+    expect(availabilityFailureCode(emptyDays.error)).toBe('availability_days');
+    expect(availabilityFailureCode(repeatedDay.error)).toBe('availability_weekday');
+    expect(availabilityFailureCode(badClock.error)).toBe('availability_clock');
+    expect(availabilityFailureCode(unknownZone.error)).toBe('availability_timezone');
+    expect(availabilityFailureCode({ issues: [{ message: 'Invalid input' }] })).toBe(
+      'availability_invalid',
+    );
+  });
+
+  it('accepts one group rule and a different rule for each child, even when an id is reused', () => {
+    const payload = {
+      rules: [
+        { subjectType: 'group', subjectId: 'kids', mode: 'never' },
+        { subjectType: 'user', subjectId: 'kids', mode: 'always' },
+        { subjectType: 'user', subjectId: child, mode: 'windows', timezone: 'America/New_York', windows: [windowRow] },
+      ],
+    };
+    expect(replaceAgentAvailabilitySchema.parse(payload)).toEqual(payload);
+  });
+});
+
+describe('family group and personal schedules', () => {
+  const kids = 'group-kids';
+  const teens = 'group-teens';
+  const ava = 'child-ava';
+  const ben = 'child-ben';
+  const cam = 'child-cam';
+  const dee = 'child-dee';
+  const evan = 'child-evan';
+  const mondayHalf = new Date('2026-01-05T20:30:00.000Z');
+  const mondayOverlap = new Date('2026-01-05T21:30:00.000Z');
+  const agents = [
+    { id: 'agent_homework', name: 'Homework' },
+    { id: 'agent_fun', name: 'Fun Agent' },
+  ];
+  const rules = [
+    {
+      agent_id: 'agent_fun',
+      subjectType: 'everyone' as const,
+      mode: 'windows' as const,
+      timezone: 'America/New_York',
+      windows: [{ days: [6, 7], start: '10:00', end: '12:00' }],
+    },
+    {
+      agent_id: 'agent_fun',
+      subjectType: 'group' as const,
+      subjectId: kids,
+      mode: 'windows' as const,
+      timezone: 'America/New_York',
+      windows: [{ days: [1, 2, 3, 4, 5], start: '15:00', end: '17:00' }],
+    },
+    {
+      agent_id: 'agent_fun',
+      subjectType: 'group' as const,
+      subjectId: teens,
+      mode: 'windows' as const,
+      timezone: 'America/New_York',
+      windows: [{ days: [1, 2, 3, 4, 5], start: '16:00', end: '18:00' }],
+    },
+    {
+      agent_id: 'agent_fun',
+      subjectType: 'user' as const,
+      subjectId: ava,
+      mode: 'always' as const,
+    },
+    {
+      agent_id: 'agent_fun',
+      subjectType: 'user' as const,
+      subjectId: ben,
+      mode: 'never' as const,
+    },
+  ];
+
+  function view(userId: string, groupIds: string[], at: Date) {
+    const listed = applyAvailability({
+      agents,
+      rules,
+      userId,
+      groupIds,
+      role: SystemRoles.USER,
+      at,
+    });
+    const chat = availabilityDecision({
+      agentId: 'agent_fun',
+      rules,
+      userId,
+      groupIds,
+      role: SystemRoles.USER,
+      at,
+    });
+    return { listed, chat };
+  }
+
+  it('shows each saved rule as open or closed with the same check the chat uses for that rule', () => {
+    const screen = describeAvailability(rules, mondayOverlap);
+    expect(screen.map((rule) => [rule.subjectType, rule.subjectId ?? 'everyone', rule.openNow])).toEqual([
+      ['everyone', 'everyone', false],
+      ['group', kids, true],
+      ['group', teens, true],
+      ['user', ava, true],
+      ['user', ben, false],
+    ]);
+    expect(view(ava, [kids], mondayOverlap).chat).toEqual({ allowed: true });
+    expect(view(ben, [kids], mondayOverlap).chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: null,
+    });
+  });
+
+  it('lets one child keep a personal rule while another child in the same group keeps the group hours', () => {
+    const avaView = view(ava, [kids], mondayHalf);
+    const benView = view(ben, [kids], mondayHalf);
+    const camView = view(cam, [kids], mondayHalf);
+    expect(avaView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework', 'agent_fun']);
+    expect(avaView.chat).toEqual({ allowed: true });
+    expect(benView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(benView.chat).toEqual({ allowed: false, code: 'agent_unavailable', nextOpenAt: null });
+    expect(camView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework', 'agent_fun']);
+    expect(camView.chat).toEqual({ allowed: true });
+    expect(camView.listed.nextOpen).toBeNull();
+  });
+
+  it('uses the group instead of the default for members and leaves non-members on the default', () => {
+    const member = view(cam, [kids], mondayOverlap);
+    const outsider = view(evan, [], mondayOverlap);
+    expect(member.chat).toEqual({ allowed: true });
+    expect(member.listed.agents.map((agent) => agent.id)).toContain('agent_fun');
+    expect(outsider.chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: '2026-01-10T15:00:00.000Z',
+    });
+    expect(outsider.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(outsider.listed.nextOpen).toEqual({
+      id: 'agent_fun',
+      name: 'Fun Agent',
+      timeZone: 'America/New_York',
+      at: '2026-01-10T15:00:00.000Z',
+    });
+  });
+
+  it('requires every matching group to be open and names the same next opening in the list and the refusal', () => {
+    const beforeOverlap = view(dee, [kids, teens], mondayHalf);
+    expect(beforeOverlap.chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: '2026-01-05T21:00:00.000Z',
+    });
+    expect(beforeOverlap.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(beforeOverlap.listed.nextOpen).toEqual({
+      id: 'agent_fun',
+      name: 'Fun Agent',
+      timeZone: 'America/New_York',
+      at: beforeOverlap.chat.allowed ? '' : beforeOverlap.chat.nextOpenAt,
+    });
+
+    const during = view(dee, [kids, teens], mondayOverlap);
+    expect(during.chat).toEqual({ allowed: true });
+    expect(during.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework', 'agent_fun']);
+    expect(during.listed.nextChangeAt).toBe('2026-01-05T22:00:00.000Z');
+    expect(during.listed.nextOpen).toBeNull();
+
+    const afterKids = view(dee, [kids, teens], new Date('2026-01-05T22:30:00.000Z'));
+    expect(afterKids.chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: '2026-01-06T21:00:00.000Z',
+    });
+    expect(afterKids.listed.nextOpen?.at).toBe('2026-01-06T21:00:00.000Z');
+    expect(afterKids.listed.nextChangeAt).toBe('2026-01-06T21:00:00.000Z');
+  });
+
+  it('allows a child whose own rule allows the agent while their group is closed', () => {
+    const beforeKids = new Date('2026-01-05T19:30:00.000Z');
+    const shown = describeAvailability(rules, beforeKids);
+    expect(shown.find((rule) => rule.subjectId === kids)?.openNow).toBe(false);
+    expect(shown.find((rule) => rule.subjectId === ava)?.openNow).toBe(true);
+    expect(shown.find((rule) => rule.subjectId === ben)?.openNow).toBe(false);
+
+    const avaView = view(ava, [kids], beforeKids);
+    const camView = view(cam, [kids], beforeKids);
+    expect(avaView.chat).toEqual({ allowed: true });
+    expect(avaView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework', 'agent_fun']);
+    expect(avaView.listed.nextOpen).toBeNull();
+    expect(camView.chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: '2026-01-05T20:00:00.000Z',
+    });
+    expect(camView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(camView.listed.nextOpen?.at).toBe('2026-01-05T20:00:00.000Z');
+  });
+
+  it('keeps a child out when their own rule denies the agent even though the group is open', () => {
+    const benView = view(ben, [kids, teens], mondayOverlap);
+    const camView = view(cam, [kids], mondayOverlap);
+    expect(describeAvailability(rules, mondayOverlap).find((rule) => rule.subjectId === kids)?.openNow).toBe(
+      true,
+    );
+    expect(benView.chat).toEqual({ allowed: false, code: 'agent_unavailable', nextOpenAt: null });
+    expect(benView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(camView.chat).toEqual({ allowed: true });
+    expect(camView.listed.agents.map((agent) => agent.id)).toContain('agent_fun');
+  });
+
+  it('lets one personal allow replace a group set to never and every other group that child is in', () => {
+    const blocked = [
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'everyone' as const,
+        mode: 'never' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'group' as const,
+        subjectId: kids,
+        mode: 'never' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'group' as const,
+        subjectId: teens,
+        mode: 'always' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'user' as const,
+        subjectId: ava,
+        mode: 'always' as const,
+      },
+    ];
+    const at = new Date('2026-01-05T19:30:00.000Z');
+    const shown = describeAvailability(blocked, at);
+    expect(shown.map((rule) => [rule.subjectType, rule.subjectId ?? 'everyone', rule.openNow])).toEqual([
+      ['everyone', 'everyone', false],
+      ['group', kids, false],
+      ['group', teens, true],
+      ['user', ava, true],
+    ]);
+
+    function decide(userId: string, groupIds: string[]) {
+      return {
+        chat: availabilityDecision({
+          agentId: 'agent_fun',
+          rules: blocked,
+          userId,
+          groupIds,
+          role: SystemRoles.USER,
+          at,
+        }),
+        listed: applyAvailability({
+          agents,
+          rules: blocked,
+          userId,
+          groupIds,
+          role: SystemRoles.USER,
+          at,
+        }).agents.map((agent) => agent.id),
+      };
+    }
+
+    expect(decide(ava, [kids, teens])).toEqual({
+      chat: { allowed: true },
+      listed: ['agent_homework', 'agent_fun'],
+    });
+    expect(decide(cam, [kids])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
+    expect(decide(dee, [kids, teens])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
+    expect(decide(evan, [])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
   });
 });

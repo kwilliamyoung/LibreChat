@@ -9,7 +9,7 @@ export interface IAgentAvailabilityWindow {
 export interface IAgentAvailability {
   agent_id: string;
   tenantId?: string;
-  subjectType: 'everyone' | 'user';
+  subjectType: 'everyone' | 'group' | 'user';
   subjectId?: string;
   mode: 'always' | 'windows' | 'never';
   timezone?: string;
@@ -30,7 +30,7 @@ const agentAvailabilitySchema = new Schema<IAgentAvailability>(
   {
     agent_id: { type: String, required: true, index: true },
     tenantId: { type: String, index: true },
-    subjectType: { type: String, enum: ['everyone', 'user'], required: true },
+    subjectType: { type: String, enum: ['everyone', 'group', 'user'], required: true },
     subjectId: { type: String },
     mode: { type: String, enum: ['always', 'windows', 'never'], required: true },
     timezone: { type: String },
