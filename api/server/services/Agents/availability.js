@@ -3,6 +3,7 @@ const {
   SystemRoles,
   applyAvailability,
   availabilityDecision,
+  describeAvailability,
   replaceAgentAvailabilitySchema,
 } = require('librechat-data-provider');
 const db = require('~/models');
@@ -14,6 +15,19 @@ function agentAvailabilityEnabled(env = process.env) {
 
 function canReadAvailability(dbMethods) {
   return typeof dbMethods?.listAgentAvailability === 'function';
+}
+
+async function memberGroupIds(req) {
+  const params = { userId: req.user.id, role: req.user.role };
+  if (Object.prototype.hasOwnProperty.call(req.user, 'idOnTheSource')) {
+    params.idOnTheSource = req.user.idOnTheSource ?? null;
+  }
+  const principals = await db.getUserPrincipals(params);
+  return principals.flatMap((principal) =>
+    principal.principalType === 'group' && principal.principalId != null
+      ? [String(principal.principalId)]
+      : [],
+  );
 }
 
 async function decideAgentAvailability({ req, agentId, inFlight = false }) {
@@ -31,6 +45,7 @@ async function decideAgentAvailability({ req, agentId, inFlight = false }) {
     rules,
     userId: String(req.user.id),
     role: req.user.role,
+    groupIds: await memberGroupIds(req),
     at: new Date(),
     inFlight,
   });
@@ -48,32 +63,66 @@ async function presentAgentList(req, agents) {
   const rules = await db.listAgentAvailability({
     agentIds: agents.map((agent) => agent.id).filter(Boolean),
   });
+  const groupIds = req.user.role === SystemRoles.ADMIN ? [] : await memberGroupIds(req);
   return applyAvailability({
     agents,
     rules,
     userId: String(req.user.id),
     role: req.user.role,
+    groupIds,
     at: new Date(),
   });
 }
 
-async function usersForRules(rules) {
-  const ids = [...new Set(rules.flatMap((rule) => (rule.subjectId ? [rule.subjectId] : [])))];
-  const users = await Promise.all(ids.map((id) => db.getUserById(id, ['name', 'email'])));
-  return new Map(
-    users.filter(Boolean).map((user) => [String(user._id), { name: user.name, email: user.email }]),
+async function namesForRules(rules) {
+  const userIds = [
+    ...new Set(
+      rules.flatMap((rule) => (rule.subjectType === 'user' && rule.subjectId ? [rule.subjectId] : [])),
+    ),
+  ];
+  const groupIds = [
+    ...new Set(
+      rules.flatMap((rule) =>
+        rule.subjectType === 'group' && rule.subjectId ? [rule.subjectId] : [],
+      ),
+    ),
+  ];
+  const users = await Promise.all(userIds.map((id) => db.getUserById(id, ['name', 'email'])));
+  const groups = await Promise.all(
+    groupIds.map(async (id) => {
+      if (typeof db.findGroupById !== 'function') {
+        return null;
+      }
+      try {
+        const group = await db.findGroupById(id, { name: 1, email: 1 });
+        return group ? { id, name: group.name, email: group.email } : null;
+      } catch {
+        return null;
+      }
+    }),
   );
+  return {
+    users: new Map(
+      users
+        .filter(Boolean)
+        .map((user) => [String(user._id), { name: user.name, email: user.email }]),
+    ),
+    groups: new Map(groups.filter(Boolean).map((group) => [group.id, group])),
+  };
 }
 
 async function readAgentAvailability(agentId) {
   const rules = await db.listAgentAvailability({ agentIds: [agentId] });
-  const people = await usersForRules(rules);
-  const described = rules.map((rule) => {
-    const person = rule.subjectId ? people.get(rule.subjectId) : undefined;
+  const names = await namesForRules(rules);
+  const described = describeAvailability(rules, new Date()).map((rule) => {
+    const named =
+      rule.subjectType === 'group'
+        ? names.groups.get(rule.subjectId)
+        : names.users.get(rule.subjectId);
     return {
       ...rule,
-      ...(person?.name ? { name: person.name } : {}),
-      ...(person?.email ? { email: person.email } : {}),
+      ...(named?.name ? { name: named.name } : {}),
+      ...(named?.email ? { email: named.email } : {}),
     };
   });
   const preview = applyAvailability({
@@ -88,6 +137,7 @@ async function readAgentAvailability(agentId) {
     rules: described.map(({ agent_id: _agentId, ...rule }) => rule),
     openNow: everyone ? preview.agents.length > 0 : true,
     nextChangeAt: everyone ? preview.nextChangeAt : null,
+    serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
 }
 

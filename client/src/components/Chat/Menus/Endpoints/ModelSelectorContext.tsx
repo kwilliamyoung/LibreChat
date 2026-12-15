@@ -31,7 +31,10 @@ type ModelSelectorContextType = {
   searchResults: (t.TModelSpec | Endpoint)[] | null;
   // LibreChat
   modelSpecs: t.TModelSpec[];
-  availabilityNotice: { empty: boolean; nextOpen: { name?: string; at: string } | null } | null;
+  availabilityNotice: {
+    empty: boolean;
+    nextOpen: { name?: string; timeZone?: string; at: string } | null;
+  } | null;
   mappedEndpoints: Endpoint[];
   agentsMap: t.TAgentsMap | undefined;
   endpointsConfig: t.TEndpointsConfig;

@@ -3,7 +3,7 @@ import { createAgentAvailabilityModel } from '~/models/availability';
 
 type StoredRule = {
   agent_id: string;
-  subjectType: 'everyone' | 'user';
+  subjectType: 'everyone' | 'group' | 'user';
   subjectId?: string;
   mode: 'always' | 'windows' | 'never';
   timezone?: string;

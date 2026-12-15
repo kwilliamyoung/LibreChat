@@ -1,4 +1,4 @@
-const { SystemRoles } = require('librechat-data-provider');
+const { SystemRoles, availabilityFailureCode } = require('librechat-data-provider');
 const { logger } = require('@librechat/data-schemas');
 const {
   agentAvailabilityEnabled,
@@ -47,7 +47,10 @@ const putAgentAvailability = async (req, res) => {
   }
   const parsed = replaceAgentAvailabilitySchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid availability' });
+    return res.status(400).json({
+      error: 'Invalid availability',
+      code: availabilityFailureCode(parsed.error),
+    });
   }
   try {
     const agent = await db.getAgent({ id: req.params.id });
@@ -58,12 +61,27 @@ const putAgentAvailability = async (req, res) => {
       if (!rule.subjectId) {
         continue;
       }
+      if (rule.subjectType === 'group') {
+        let group = null;
+        try {
+          group = await db.findGroupById(rule.subjectId, { tenantId: 1 });
+        } catch {
+          group = null;
+        }
+        const sameTenant =
+          (agent.tenantId ?? null) === (group?.tenantId ?? null) ||
+          (agent.tenantId == null && group?.tenantId == null);
+        if (!group || !sameTenant) {
+          return res.status(400).json({ error: 'Unknown group', code: 'availability_unknown_group' });
+        }
+        continue;
+      }
       const user = await db.getUserById(rule.subjectId, ['email', 'tenantId']);
       const sameTenant =
         (agent.tenantId ?? null) === (user?.tenantId ?? null) ||
         (agent.tenantId == null && user?.tenantId == null);
       if (!user || !sameTenant) {
-        return res.status(400).json({ error: 'Unknown user' });
+        return res.status(400).json({ error: 'Unknown user', code: 'availability_unknown_user' });
       }
     }
     await db.replaceAgentAvailability({

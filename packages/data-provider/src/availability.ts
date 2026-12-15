@@ -22,7 +22,7 @@ export type AvailabilityWindow = {
 
 export type AvailabilityRule = {
   agent_id: string;
-  subjectType: 'everyone' | 'user';
+  subjectType: 'everyone' | 'group' | 'user';
   subjectId?: string;
   mode: AvailabilityMode;
   timezone?: string;
@@ -206,34 +206,102 @@ function boundaries(rule: AvailabilityRule, at: Date): Date[] {
   return points;
 }
 
-function nextBoundary(rule: AvailabilityRule, at: Date): Date | null {
-  const open = isRuleOpen(rule, at);
-  for (const point of boundaries(rule, at)) {
-    if (isRuleOpen(rule, point) !== open) {
+/** A personal rule replaces every group rule and the default. Group rules replace the default, and every matching group must be open. */
+function matchingRules(
+  rules: AvailabilityRule[],
+  userId: string,
+  groupIds: readonly string[],
+): AvailabilityRule[] {
+  const personal = rules.find((rule) => rule.subjectType === 'user' && rule.subjectId === userId);
+  if (personal) {
+    return [personal];
+  }
+  const groups = new Set(groupIds);
+  const matched = rules.filter(
+    (rule) => rule.subjectType === 'group' && rule.subjectId != null && groups.has(rule.subjectId),
+  );
+  if (matched.length > 0) {
+    return matched;
+  }
+  const everyone = rules.find((rule) => rule.subjectType === 'everyone');
+  return everyone ? [everyone] : [];
+}
+
+function scheduleOpen(rules: AvailabilityRule[], at: Date): boolean {
+  if (rules.length === 0) {
+    return true;
+  }
+  return rules.every((rule) => isRuleOpen(rule, at));
+}
+
+function schedulePoints(rules: AvailabilityRule[], at: Date): Date[] {
+  const points: Date[] = [];
+  for (const rule of rules) {
+    for (const point of boundaries(rule, at)) {
+      points.push(point);
+    }
+  }
+  points.sort((left, right) => left.getTime() - right.getTime());
+  return points;
+}
+
+function nextScheduleChange(rules: AvailabilityRule[], at: Date): Date | null {
+  const open = scheduleOpen(rules, at);
+  let seen = -1;
+  for (const point of schedulePoints(rules, at)) {
+    const time = point.getTime();
+    if (time === seen) {
+      continue;
+    }
+    seen = time;
+    if (scheduleOpen(rules, point) !== open) {
       return point;
     }
   }
   return null;
 }
 
-function nextOpening(rule: AvailabilityRule, at: Date): Date | null {
-  if (rule.mode !== 'windows' || isRuleOpen(rule, at)) {
+function openingTimeZone(rules: AvailabilityRule[], at: Date, opening: Date): string | undefined {
+  for (const rule of rules) {
+    if (rule.mode !== 'windows' || !rule.timezone) {
+      continue;
+    }
+    const point = nextScheduleOpening([rule], at);
+    if (point && point.getTime() === opening.getTime()) {
+      return rule.timezone;
+    }
+  }
+  for (const rule of rules) {
+    if (rule.mode === 'windows' && rule.timezone) {
+      return rule.timezone;
+    }
+  }
+  return undefined;
+}
+
+function nextScheduleOpening(rules: AvailabilityRule[], at: Date): Date | null {
+  if (scheduleOpen(rules, at) || rules.some((rule) => rule.mode === 'never')) {
     return null;
   }
-  for (const point of boundaries(rule, at)) {
-    if (isRuleOpen(rule, point)) {
+  let seen = -1;
+  for (const point of schedulePoints(rules, at)) {
+    const time = point.getTime();
+    if (time === seen) {
+      continue;
+    }
+    seen = time;
+    if (scheduleOpen(rules, point)) {
       return point;
     }
   }
   return null;
 }
 
-function resolveRule(rules: AvailabilityRule[], userId: string): AvailabilityRule | null {
-  return (
-    rules.find((rule) => rule.subjectType === 'user' && rule.subjectId === userId) ??
-    rules.find((rule) => rule.subjectType === 'everyone') ??
-    null
-  );
+export function describeAvailability<T extends AvailabilityRule>(
+  rules: T[],
+  at: Date,
+): Array<T & { openNow: boolean }> {
+  return rules.map((rule) => ({ ...rule, openNow: isRuleOpen(rule, at) }));
 }
 
 export function availabilityDecision(input: {
@@ -242,6 +310,7 @@ export function availabilityDecision(input: {
   userId: string;
   role: SystemRoles | string;
   at: Date;
+  groupIds?: readonly string[];
   inFlight?: boolean;
 }): { allowed: true } | { allowed: false; code: 'agent_unavailable'; nextOpenAt: string | null } {
   if (
@@ -251,14 +320,15 @@ export function availabilityDecision(input: {
   ) {
     return { allowed: true };
   }
-  const rule = resolveRule(
+  const matched = matchingRules(
     input.rules.filter((candidate) => candidate.agent_id === input.agentId),
     input.userId,
+    input.groupIds ?? [],
   );
-  if (isRuleOpen(rule, input.at)) {
+  if (scheduleOpen(matched, input.at)) {
     return { allowed: true };
   }
-  const opening = rule ? nextOpening(rule, input.at) : null;
+  const opening = nextScheduleOpening(matched, input.at);
   return {
     allowed: false,
     code: 'agent_unavailable',
@@ -272,10 +342,11 @@ export function applyAvailability<T extends { id: string; name?: string | null }
   userId: string;
   role: SystemRoles | string;
   at: Date;
+  groupIds?: readonly string[];
 }): {
   agents: Array<T & { availability?: { mode: AvailabilityMode; openNow: boolean } }>;
   nextChangeAt: string | null;
-  nextOpen: { id: string; name?: string; at: string } | null;
+  nextOpen: { id: string; name?: string; timeZone?: string; at: string } | null;
 } {
   if (input.role === SystemRoles.ADMIN) {
     return {
@@ -298,35 +369,38 @@ export function applyAvailability<T extends { id: string; name?: string | null }
 
   const visible: T[] = [];
   let nextChange: Date | null = null;
-  let nextOpen: { at: Date; index: number; id: string; name?: string } | null = null;
+  let nextOpen: { at: Date; index: number; id: string; name?: string; timeZone?: string } | null = null;
   for (let index = 0; index < input.agents.length; index += 1) {
     const agent = input.agents[index];
-    const rule = resolveRule(
+    const matched = matchingRules(
       input.rules.filter((candidate) => candidate.agent_id === agent.id),
       input.userId,
+      input.groupIds ?? [],
     );
-    const open = isRuleOpen(rule, input.at);
+    const open = scheduleOpen(matched, input.at);
     if (open) {
       visible.push(agent);
     }
-    if (rule?.mode === 'windows') {
-      const change = nextBoundary(rule, input.at);
+    if (matched.some((rule) => rule.mode === 'windows')) {
+      const change = nextScheduleChange(matched, input.at);
       if (change && (nextChange == null || change < nextChange)) {
         nextChange = change;
       }
       if (!open) {
-        const opening = nextOpening(rule, input.at);
+        const opening = nextScheduleOpening(matched, input.at);
         if (
           opening &&
           (nextOpen == null ||
             opening < nextOpen.at ||
             (opening.getTime() === nextOpen.at.getTime() && index < nextOpen.index))
         ) {
+          const timeZone = openingTimeZone(matched, input.at, opening);
           nextOpen = {
             at: opening,
             index,
             id: agent.id,
             ...(agent.name ? { name: agent.name } : {}),
+            ...(timeZone ? { timeZone } : {}),
           };
         }
       }
@@ -337,7 +411,12 @@ export function applyAvailability<T extends { id: string; name?: string | null }
     agents: visible,
     nextChangeAt: nextChange ? nextChange.toISOString() : null,
     nextOpen: nextOpen
-      ? { id: nextOpen.id, ...(nextOpen.name ? { name: nextOpen.name } : {}), at: nextOpen.at.toISOString() }
+      ? {
+          id: nextOpen.id,
+          ...(nextOpen.name ? { name: nextOpen.name } : {}),
+          ...(nextOpen.timeZone ? { timeZone: nextOpen.timeZone } : {}),
+          at: nextOpen.at.toISOString(),
+        }
       : null,
   };
 }
@@ -357,44 +436,48 @@ export function omitClosedModelSpecs<T extends { preset?: { agent_id?: string | 
 
 const windowSchema = z
   .object({
-    days: z.array(z.number().int().min(1).max(7)).min(1),
-    start: z.string().regex(TIME),
-    end: z.string().regex(TIME),
+    days: z.array(z.number().int().min(1).max(7)),
+    start: z.string(),
+    end: z.string(),
   })
   .superRefine((window, ctx) => {
+    if (window.days.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_days' });
+    }
     if (new Set(window.days).size !== window.days.length) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A weekday is repeated' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_weekday' });
+    }
+    if (!TIME.test(window.start) || !TIME.test(window.end)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_clock' });
+      return;
     }
     if (clockMinutes(window.end) <= clockMinutes(window.start)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'End must be after start' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_end' });
     }
   });
 
 const ruleSchema = z
   .object({
-    subjectType: z.enum(['everyone', 'user']),
+    subjectType: z.enum(['everyone', 'group', 'user']),
     subjectId: z.string().min(1).optional(),
     mode: z.enum(['always', 'windows', 'never']),
     timezone: z.string().min(1).optional(),
-    windows: z.array(windowSchema).max(14).optional(),
+    windows: z.array(windowSchema).optional(),
   })
   .superRefine((rule, ctx) => {
+    if ((rule.windows?.length ?? 0) > 14) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_limit' });
+    }
     if (rule.mode === 'windows') {
       if (!rule.timezone || !rule.windows?.length) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'Weekly windows need a timezone and at least one range',
-        });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_range' });
       } else if (!knownTimezone(rule.timezone)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Unknown timezone' });
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_timezone' });
       }
       return;
     }
     if (rule.windows != null) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Only weekly windows include ranges',
-      });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_windows' });
     }
   });
 
@@ -414,29 +497,48 @@ export const replaceAgentAvailabilitySchema = z
   .superRefine((payload, ctx) => {
     let everyone = 0;
     const users = new Set<string>();
+    const groups = new Set<string>();
     for (const rule of payload.rules) {
       if (rule.subjectType === 'everyone') {
         everyone += 1;
         if (rule.subjectId != null) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: 'The default rule does not name a user',
+            message: 'availability_default_subject',
           });
         }
         continue;
       }
       if (!rule.subjectId) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A user rule names a user' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'availability_subject',
+        });
         continue;
       }
-      if (users.has(rule.subjectId)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A user has two rules' });
+      const seen = rule.subjectType === 'group' ? groups : users;
+      if (seen.has(rule.subjectId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            rule.subjectType === 'group'
+              ? 'availability_duplicate_group'
+              : 'availability_duplicate_user',
+        });
       }
-      users.add(rule.subjectId);
+      seen.add(rule.subjectId);
     }
     if (everyone > 1) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Only one default rule is allowed' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'availability_duplicate_default' });
     }
   });
+
+const AVAILABILITY_CODE = /^availability_[a-z0-9_]+$/;
+
+/** The code the API returns when a replace payload is rejected. The editor displays this and does not decide validity itself. */
+export function availabilityFailureCode(error: { issues?: Array<{ message?: string }> }): string {
+  const message = error.issues?.[0]?.message;
+  return message != null && AVAILABILITY_CODE.test(message) ? message : 'availability_invalid';
+}
 
 export type ReplaceAgentAvailability = z.infer<typeof replaceAgentAvailabilitySchema>;
