@@ -621,4 +621,111 @@ describe('family group and personal schedules', () => {
     expect(afterKids.listed.nextOpen?.at).toBe('2026-01-06T21:00:00.000Z');
     expect(afterKids.listed.nextChangeAt).toBe('2026-01-06T21:00:00.000Z');
   });
+
+  it('allows a child whose own rule allows the agent while their group is closed', () => {
+    const beforeKids = new Date('2026-01-05T19:30:00.000Z');
+    const shown = describeAvailability(rules, beforeKids);
+    expect(shown.find((rule) => rule.subjectId === kids)?.openNow).toBe(false);
+    expect(shown.find((rule) => rule.subjectId === ava)?.openNow).toBe(true);
+    expect(shown.find((rule) => rule.subjectId === ben)?.openNow).toBe(false);
+
+    const avaView = view(ava, [kids], beforeKids);
+    const camView = view(cam, [kids], beforeKids);
+    expect(avaView.chat).toEqual({ allowed: true });
+    expect(avaView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework', 'agent_fun']);
+    expect(avaView.listed.nextOpen).toBeNull();
+    expect(camView.chat).toEqual({
+      allowed: false,
+      code: 'agent_unavailable',
+      nextOpenAt: '2026-01-05T20:00:00.000Z',
+    });
+    expect(camView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(camView.listed.nextOpen?.at).toBe('2026-01-05T20:00:00.000Z');
+  });
+
+  it('keeps a child out when their own rule denies the agent even though the group is open', () => {
+    const benView = view(ben, [kids, teens], mondayOverlap);
+    const camView = view(cam, [kids], mondayOverlap);
+    expect(describeAvailability(rules, mondayOverlap).find((rule) => rule.subjectId === kids)?.openNow).toBe(
+      true,
+    );
+    expect(benView.chat).toEqual({ allowed: false, code: 'agent_unavailable', nextOpenAt: null });
+    expect(benView.listed.agents.map((agent) => agent.id)).toEqual(['agent_homework']);
+    expect(camView.chat).toEqual({ allowed: true });
+    expect(camView.listed.agents.map((agent) => agent.id)).toContain('agent_fun');
+  });
+
+  it('lets one personal allow replace a group set to never and every other group that child is in', () => {
+    const blocked = [
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'everyone' as const,
+        mode: 'never' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'group' as const,
+        subjectId: kids,
+        mode: 'never' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'group' as const,
+        subjectId: teens,
+        mode: 'always' as const,
+      },
+      {
+        agent_id: 'agent_fun',
+        subjectType: 'user' as const,
+        subjectId: ava,
+        mode: 'always' as const,
+      },
+    ];
+    const at = new Date('2026-01-05T19:30:00.000Z');
+    const shown = describeAvailability(blocked, at);
+    expect(shown.map((rule) => [rule.subjectType, rule.subjectId ?? 'everyone', rule.openNow])).toEqual([
+      ['everyone', 'everyone', false],
+      ['group', kids, false],
+      ['group', teens, true],
+      ['user', ava, true],
+    ]);
+
+    function decide(userId: string, groupIds: string[]) {
+      return {
+        chat: availabilityDecision({
+          agentId: 'agent_fun',
+          rules: blocked,
+          userId,
+          groupIds,
+          role: SystemRoles.USER,
+          at,
+        }),
+        listed: applyAvailability({
+          agents,
+          rules: blocked,
+          userId,
+          groupIds,
+          role: SystemRoles.USER,
+          at,
+        }).agents.map((agent) => agent.id),
+      };
+    }
+
+    expect(decide(ava, [kids, teens])).toEqual({
+      chat: { allowed: true },
+      listed: ['agent_homework', 'agent_fun'],
+    });
+    expect(decide(cam, [kids])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
+    expect(decide(dee, [kids, teens])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
+    expect(decide(evan, [])).toEqual({
+      chat: { allowed: false, code: 'agent_unavailable', nextOpenAt: null },
+      listed: ['agent_homework'],
+    });
+  });
 });
