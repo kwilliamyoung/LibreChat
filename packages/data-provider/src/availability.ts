@@ -299,7 +299,8 @@ export function applyAvailability<T extends { id: string; name?: string | null }
   const visible: T[] = [];
   let nextChange: Date | null = null;
   let nextOpen: { at: Date; index: number; id: string; name?: string } | null = null;
-  input.agents.forEach((agent, index) => {
+  for (let index = 0; index < input.agents.length; index += 1) {
+    const agent = input.agents[index];
     const rule = resolveRule(
       input.rules.filter((candidate) => candidate.agent_id === agent.id),
       input.userId,
@@ -330,7 +331,7 @@ export function applyAvailability<T extends { id: string; name?: string | null }
         }
       }
     }
-  });
+  }
 
   return {
     agents: visible,
@@ -398,16 +399,12 @@ const ruleSchema = z
   });
 
 function knownTimezone(timeZone: string): boolean {
-  const supported = Intl.supportedValuesOf?.('timeZone');
-  if (!supported) {
-    try {
-      formatter(timeZone);
-      return true;
-    } catch {
-      return false;
-    }
+  try {
+    formatter(timeZone);
+    return true;
+  } catch {
+    return false;
   }
-  return supported.includes(timeZone);
 }
 
 export const replaceAgentAvailabilitySchema = z
