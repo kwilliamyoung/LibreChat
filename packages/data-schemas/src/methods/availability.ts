@@ -25,7 +25,25 @@ function toRule(doc: IAgentAvailability & { name?: string; email?: string }): St
   };
 }
 
-export function createAgentAvailabilityMethods(mongoose: typeof import('mongoose')) {
+type AgentAvailabilityMethods = {
+  listAgentAvailability: (input: { agentIds: string[] }) => Promise<StoredRule[]>;
+  replaceAgentAvailability: (input: {
+    agentId: string;
+    tenantId?: string;
+    updatedBy: string;
+    rules: StoredRule[];
+  }) => Promise<StoredRule[]>;
+  deleteAgentAvailability: (input: { agentId: string }) => Promise<void>;
+  copyAgentAvailability: (input: {
+    fromAgentId: string;
+    toAgentId: string;
+    updatedBy: string;
+  }) => Promise<void>;
+};
+
+export function createAgentAvailabilityMethods(
+  mongoose: typeof import('mongoose'),
+): AgentAvailabilityMethods {
   const AgentAvailability = createAgentAvailabilityModel(mongoose);
 
   async function listAgentAvailability({ agentIds }: { agentIds: string[] }): Promise<StoredRule[]> {
