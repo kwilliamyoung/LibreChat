@@ -3,46 +3,47 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { PrincipalType, dataService } from 'librechat-data-provider';
 import Availability from '../Availability';
 
-jest.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({
-    data: {
+/** One object for every render. A fresh object each call retriggers the editor effect forever. */
+const mockAvailability = {
+  openNow: false,
+  nextChangeAt: '2026-01-10T15:00:00.000Z',
+  serverTimeZone: 'UTC',
+  rules: [
+    {
+      subjectType: 'everyone',
+      mode: 'windows',
+      timezone: 'America/New_York',
+      windows: [{ days: [6, 7], start: '10:00', end: '12:00' }],
       openNow: false,
-      nextChangeAt: '2026-01-10T15:00:00.000Z',
-      serverTimeZone: 'UTC',
-      rules: [
-        {
-          subjectType: 'everyone',
-          mode: 'windows',
-          timezone: 'America/New_York',
-          windows: [{ days: [6, 7], start: '10:00', end: '12:00' }],
-          openNow: false,
-        },
-        {
-          subjectType: 'group',
-          subjectId: 'group-kids',
-          mode: 'windows',
-          timezone: 'America/New_York',
-          windows: [{ days: [1, 2, 3, 4, 5], start: '15:00', end: '17:00' }],
-          name: 'Kids',
-          openNow: true,
-        },
-        {
-          subjectType: 'user',
-          subjectId: 'child-ava',
-          mode: 'always',
-          name: 'Ava',
-          openNow: true,
-        },
-        {
-          subjectType: 'user',
-          subjectId: 'child-ben',
-          mode: 'never',
-          name: 'Ben',
-          openNow: false,
-        },
-      ],
     },
-  }),
+    {
+      subjectType: 'group',
+      subjectId: 'group-kids',
+      mode: 'windows',
+      timezone: 'America/New_York',
+      windows: [{ days: [1, 2, 3, 4, 5], start: '15:00', end: '17:00' }],
+      name: 'Kids',
+      openNow: true,
+    },
+    {
+      subjectType: 'user',
+      subjectId: 'child-ava',
+      mode: 'always',
+      name: 'Ava',
+      openNow: true,
+    },
+    {
+      subjectType: 'user',
+      subjectId: 'child-ben',
+      mode: 'never',
+      name: 'Ben',
+      openNow: false,
+    },
+  ],
+};
+
+jest.mock('@tanstack/react-query', () => ({
+  useQuery: () => ({ data: mockAvailability }),
   useMutation: (
     run: () => Promise<unknown>,
     options?: { onSuccess?: (value: unknown) => void; onError?: (error: unknown) => void },
@@ -126,7 +127,7 @@ describe('Availability editor', () => {
 
     expect(screen.getByText('com_ui_agent_availability_several')).toBeInTheDocument();
     expect(screen.getByText('com_ui_agent_availability_server_zone UTC')).toBeInTheDocument();
-    expect(screen.getByText(/America\/New_York/)).toBeInTheDocument();
+    expect(screen.getAllByText(/America\/New_York/).length).toBeGreaterThan(0);
     expect(screen.getByLabelText('com_ui_agent_availability_default')).toHaveValue('windows');
     expect(screen.getByLabelText('com_ui_agent_availability_group: Kids')).toHaveValue('windows');
     expect(screen.getByLabelText('Ava')).toHaveValue('always');

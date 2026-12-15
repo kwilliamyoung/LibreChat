@@ -62,12 +62,7 @@ const putAgentAvailability = async (req, res) => {
         continue;
       }
       if (rule.subjectType === 'group') {
-        let group = null;
-        try {
-          group = await db.findGroupById(rule.subjectId, { tenantId: 1 });
-        } catch {
-          group = null;
-        }
+        const group = await db.findGroupById(rule.subjectId, { tenantId: 1 });
         const sameTenant =
           (agent.tenantId ?? null) === (group?.tenantId ?? null) ||
           (agent.tenantId == null && group?.tenantId == null);
